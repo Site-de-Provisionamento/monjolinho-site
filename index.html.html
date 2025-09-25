@@ -1,8 +1,8 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>⚽ MONJOLINHO FUTEBOL CLUBE ⚽</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.js"></script>
@@ -221,380 +221,398 @@
         </div>
     </div>
 
+    <!-- Firebase compat (Firestore) - coloca antes do seu script -->
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+
     <script>
-        // Constantes
-        const VALOR_MENSALIDADE = 30;
-        const MULTA_ATRASO = 5;
-        const CHAVE_PIX = "monjolinho@pix.com.br";
+      // ================== COLE SUA CONFIG AQUI ==================
+      // Substitua o objeto abaixo pelo firebaseConfig que você copiou do console Firebase
+      const firebaseConfig = {
+  apiKey: "AIzaSyBJHTd9eL_tJ0IZfEuoJAdPKp7ZJYK",
+  authDomain: "monjolinho-campo.firebaseapp.com",
+  databaseURL: "https://monjolinho-campo-default-rtdb.firebaseio.com",
+  projectId: "monjolinho-campo",
+  storageBucket: "monjolinho-campo.appspot.com",
+  messagingSenderId: "456786937289",
+  appId: "1:456786937289:web:9b52e4d8db7ac9f4789418",
+  measurementId: "G-X6T7HDWJ3R"
+};
 
-        // Estado da aplicação
-        let jogadores = JSON.parse(localStorage.getItem('jogadores')) || [];
-        let pagamentos = JSON.parse(localStorage.getItem('pagamentos')) || {};
-        let editingPlayer = null;
+      // ==========================================================
 
-        // Funções de data
-        function getHoje() {
-            return new Date();
+      // Inicializa Firebase
+      firebase.initializeApp(firebaseConfig);
+      const db = firebase.firestore();
+
+      // Constantes
+      const VALOR_MENSALIDADE = 30;
+      const MULTA_ATRASO = 5;
+      const CHAVE_PIX = "monjolinho@pix.com.br";
+
+      // Estado local para renderizar
+      let jogadores = [];     // array local usado apenas para UI
+      let pagamentos = {};    // mapa local usado apenas para UI
+      let editingPlayer = null;
+
+      // --- Funções de data ---
+      function getHoje() { return new Date(); }
+      function getVencimento(mes = null, ano = null) {
+        const hoje = getHoje();
+        return new Date(ano || hoje.getFullYear(), mes !== null ? mes : hoje.getMonth(), 10);
+      }
+      function getProximoVencimento() {
+        const hoje = getHoje();
+        let proximoMes = hoje.getMonth();
+        let proximoAno = hoje.getFullYear();
+        if (hoje.getDate() > 10) {
+          proximoMes++;
+          if (proximoMes > 11) { proximoMes = 0; proximoAno++; }
         }
+        return getVencimento(proximoMes, proximoAno);
+      }
 
-        function getVencimento(mes = null, ano = null) {
-            const hoje = getHoje();
-            return new Date(ano || hoje.getFullYear(), mes !== null ? mes : hoje.getMonth(), 10);
+      function isAtrasado(jogadorId) {
+        const hoje = getHoje();
+        const mesAtual = hoje.getMonth();
+        const anoAtual = hoje.getFullYear();
+        const vencimento = getVencimento();
+        const pag = pagamentos[`${jogadorId}-${mesAtual}-${anoAtual}`];
+        return hoje > vencimento && !pag;
+      }
+
+      function jaPagou(jogadorId) {
+        const hoje = getHoje();
+        const mesAtual = hoje.getMonth();
+        const anoAtual = hoje.getFullYear();
+        return !!pagamentos[`${jogadorId}-${mesAtual}-${anoAtual}`];
+      }
+
+      function getValorComMulta(jogadorId) {
+        return isAtrasado(jogadorId) ? VALOR_MENSALIDADE + MULTA_ATRASO : VALOR_MENSALIDADE;
+      }
+
+      // ========== Firestore collections ==========
+      const colJogadores = db.collection('jogadores');
+      const colPagamentos = db.collection('pagamentos');
+
+      // Listener em tempo real para jogadores (ordenando por timestamp)
+      colJogadores.orderBy('dataCadastroTs', 'desc').onSnapshot(snapshot => {
+        jogadores = [];
+        snapshot.forEach(doc => {
+          const data = doc.data();
+          jogadores.push({
+            id: doc.id,
+            nome: data.nome,
+            telefone: data.telefone,
+            observacoes: data.observacoes || '',
+            dataCadastro: data.dataCadastro || '',
+            dataCadastroTs: data.dataCadastroTs || null
+          });
+        });
+        const currentTab = document.querySelector('.tab-content:not(.hidden)')?.id || 'dashboard-content';
+        if (currentTab.includes('jogadores')) loadJogadores();
+        updateDashboard();
+        loadLembretes();
+      }, err => {
+        console.error('Erro ao ouvir jogadores:', err);
+      });
+
+      // Listener em tempo real para pagamentos
+      colPagamentos.onSnapshot(snapshot => {
+        pagamentos = {};
+        snapshot.forEach(doc => {
+          pagamentos[doc.id] = doc.data(); // doc.id deve ser formato jogadorId-mes-ano
+        });
+        updateDashboard();
+      }, err => console.error('Erro ao ouvir pagamentos:', err));
+
+      // ========= UI / Navegação =========
+      function showTab(tabName) {
+        document.querySelectorAll('.tab-content').forEach(tab => tab.classList.add('hidden'));
+        document.querySelectorAll('[id^="tab-"]').forEach(btn => {
+          btn.className = "px-6 py-3 rounded-lg flex items-center space-x-2 font-medium transition-all shadow-md bg-white text-gray-700 hover:bg-gradient-to-r hover:from-green-50 hover:to-emerald-50 hover:text-green-700 border border-gray-200";
+        });
+        document.getElementById(`${tabName}-content`).classList.remove('hidden');
+        document.getElementById(`tab-${tabName}`).className = "px-6 py-3 rounded-lg flex items-center space-x-2 font-medium transition-all shadow-md bg-gradient-to-r from-green-600 to-emerald-600 text-white transform scale-105";
+        if (tabName === 'dashboard') updateDashboard();
+        else if (tabName === 'jogadores') loadJogadores();
+        else if (tabName === 'lembretes') loadLembretes();
+      }
+
+      function updateDashboard() {
+        const stats = {
+          total: jogadores.length,
+          pagaram: jogadores.filter(j => jaPagou(j.id)).length,
+          atrasados: jogadores.filter(j => isAtrasado(j.id)).length
+        };
+        const receita = Object.values(pagamentos)
+          .filter(p => p.confirmado)
+          .reduce((total, p) => total + (p.valor || 0), 0);
+
+        document.getElementById('total-jogadores').textContent = stats.total;
+        document.getElementById('total-pagaram').textContent = stats.pagaram;
+        document.getElementById('total-atrasados').textContent = stats.atrasados;
+        document.getElementById('total-receita').textContent = `R$ ${receita.toFixed(2)}`;
+        loadStatusJogadores();
+      }
+
+      function loadStatusJogadores() {
+        const container = document.getElementById('status-jogadores');
+        container.innerHTML = '';
+        if (jogadores.length === 0) {
+          container.innerHTML = '<p class="text-gray-500 text-center py-8">Nenhum jogador cadastrado ainda.</p>';
+          return;
         }
+        jogadores.forEach(jogador => {
+          const pagou = jaPagou(jogador.id);
+          const atrasado = isAtrasado(jogador.id);
+          const valor = getValorComMulta(jogador.id);
+          const statusClass = pagou ? 'bg-green-500' : atrasado ? 'bg-red-500' : 'bg-yellow-500';
+          const statusText = pagou ? 'PAGO' : atrasado ? 'ATRASADO' : 'PENDENTE';
+          const statusColor = pagou ? 'text-green-600' : atrasado ? 'text-red-600' : 'text-yellow-600';
+          const div = document.createElement('div');
+          div.className = 'flex items-center justify-between p-4 bg-gradient-to-r from-gray-50 to-gray-100 rounded-lg border border-gray-200 hover:shadow-md transition-shadow';
+          div.innerHTML = `
+            <div class="flex items-center space-x-4">
+              <div class="w-3 h-3 rounded-full ${statusClass}"></div>
+              <div>
+                <p class="font-medium text-gray-900">${jogador.nome}</p>
+                <p class="text-sm text-gray-500">${jogador.telefone}</p>
+              </div>
+            </div>
+            <div class="text-right">
+              <p class="font-medium ${statusColor}">${statusText}</p>
+              <p class="text-sm text-gray-500">R$ ${valor.toFixed(2)}</p>
+              ${!pagou ? `<button onclick="confirmarPagamento('${jogador.id}')" class="mt-2 px-3 py-1 bg-green-600 text-white text-xs rounded hover:bg-green-700">Confirmar Pagamento</button>` : ''}
+            </div>
+          `;
+          container.appendChild(div);
+        });
+      }
 
-        function getProximoVencimento() {
-            const hoje = getHoje();
-            let proximoMes = hoje.getMonth();
-            let proximoAno = hoje.getFullYear();
-            
-            if (hoje.getDate() > 10) {
-                proximoMes++;
-                if (proximoMes > 11) {
-                    proximoMes = 0;
-                    proximoAno++;
-                }
-            }
-            
-            return getVencimento(proximoMes, proximoAno);
+      function loadJogadores() {
+        const container = document.getElementById('lista-jogadores');
+        container.innerHTML = '';
+        if (jogadores.length === 0) {
+          container.innerHTML = '<p class="text-gray-500 text-center py-8">Nenhum jogador cadastrado ainda.</p>';
+          return;
         }
+        jogadores.forEach(jogador => {
+          const div = document.createElement('div');
+          div.className = 'border border-gray-200 rounded-lg p-4 bg-gradient-to-r from-white to-gray-50 hover:shadow-md transition-shadow';
+          div.innerHTML = `
+            <div class="flex items-center justify-between">
+              <div class="flex-1">
+                <div class="flex items-center space-x-4">
+                  <span class="text-xl">⚽</span>
+                  <div>
+                    <h4 class="font-medium text-gray-900">${jogador.nome}</h4>
+                    <p class="text-sm text-gray-500">${jogador.telefone}</p>
+                  </div>
+                </div>
+                ${jogador.observacoes ? `<p class="text-sm text-gray-600 mt-2">${jogador.observacoes}</p>` : ''}
+                <p class="text-xs text-gray-400 mt-1">Cadastrado em: ${jogador.dataCadastro}</p>
+              </div>
+              <div class="flex items-center space-x-2">
+                <button onclick="editJogador('${jogador.id}')" class="px-3 py-2 bg-blue-500 text-white text-sm rounded-lg hover:bg-blue-600 flex items-center space-x-1">
+                  <span>✏️</span><span>Editar</span>
+                </button>
+                <button onclick="removeJogador('${jogador.id}')" class="px-3 py-2 bg-red-500 text-white text-sm rounded-lg hover:bg-red-600 flex items-center space-x-1">
+                  <span>🗑️</span><span>Excluir</span>
+                </button>
+              </div>
+            </div>
+          `;
+          container.appendChild(div);
+        });
+      }
 
-        function isAtrasado(jogadorId) {
-            const hoje = getHoje();
-            const mesAtual = hoje.getMonth();
-            const anoAtual = hoje.getFullYear();
-            const vencimento = getVencimento();
-            const pagou = pagamentos[`${jogadorId}-${mesAtual}-${anoAtual}`];
-            return hoje > vencimento && !pagou;
+      function filterJogadores() {
+        const search = document.getElementById('search-jogadores').value.toLowerCase();
+        const filteredJogadores = jogadores.filter(j =>
+          j.nome.toLowerCase().includes(search) ||
+          j.telefone.includes(search)
+        );
+        const container = document.getElementById('lista-jogadores');
+        container.innerHTML = '';
+        filteredJogadores.forEach(jogador => {
+          const div = document.createElement('div');
+          div.className = 'border border-gray-200 rounded-lg p-4 bg-gradient-to-r from-white to-gray-50 hover:shadow-md transition-shadow';
+          div.innerHTML = `
+            <div class="flex items-center justify-between">
+              <div class="flex-1">
+                <div class="flex items-center space-x-4">
+                  <span class="text-xl">⚽</span>
+                  <div>
+                    <h4 class="font-medium text-gray-900">${jogador.nome}</h4>
+                    <p class="text-sm text-gray-500">${jogador.telefone}</p>
+                  </div>
+                </div>
+                ${jogador.observacoes ? `<p class="text-sm text-gray-600 mt-2">${jogador.observacoes}</p>` : ''}
+                <p class="text-xs text-gray-400 mt-1">Cadastrado em: ${jogador.dataCadastro}</p>
+              </div>
+              <div class="flex items-center space-x-2">
+                <button onclick="editJogador('${jogador.id}')" class="px-3 py-2 bg-blue-500 text-white text-sm rounded-lg hover:bg-blue-600 flex items-center space-x-1">
+                  <span>✏️</span><span>Editar</span>
+                </button>
+                <button onclick="removeJogador('${jogador.id}')" class="px-3 py-2 bg-red-500 text-white text-sm rounded-lg hover:bg-red-600 flex items-center space-x-1">
+                  <span>🗑️</span><span>Excluir</span>
+                </button>
+              </div>
+            </div>
+          `;
+          container.appendChild(div);
+        });
+      }
+
+      function loadLembretes() {
+        const container = document.getElementById('lista-lembretes');
+        container.innerHTML = '';
+        const jogadoresPendentes = jogadores.filter(j => !jaPagou(j.id));
+        if (jogadoresPendentes.length === 0) {
+          container.innerHTML = '<p class="text-green-600 text-center py-8 font-medium">🎉 Todos os jogadores estão em dia!</p>';
+          return;
         }
+        jogadoresPendentes.forEach(jogador => {
+          const atrasado = isAtrasado(jogador.id);
+          const valor = getValorComMulta(jogador.id);
+          const div = document.createElement('div');
+          div.className = 'border border-gray-200 rounded-lg p-4';
+          div.innerHTML = `
+            <div class="flex items-center justify-between">
+              <div class="flex-1">
+                <div class="flex items-center space-x-3">
+                  <div class="w-3 h-3 rounded-full ${atrasado ? 'bg-red-500' : 'bg-yellow-500'}"></div>
+                  <span class="text-xl">⚽</span>
+                  <div>
+                    <h4 class="font-medium text-gray-900">${jogador.nome}</h4>
+                    <p class="text-sm text-gray-500">${jogador.telefone}</p>
+                    <p class="text-sm font-medium ${atrasado ? 'text-red-600' : 'text-yellow-600'}">
+                      ${atrasado ? 'ATRASADO' : 'PENDENTE'} - R$ ${valor.toFixed(2)}
+                      ${atrasado ? `<span class="text-red-500"> (+ multa R$ ${MULTA_ATRASO})</span>` : ''}
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <div class="flex items-center space-x-2">
+                <button onclick="enviarLembrete('${jogador.id}')" class="px-4 py-2 bg-gradient-to-r from-green-600 to-emerald-600 text-white rounded-lg hover:from-green-700 hover:to-emerald-700 flex items-center space-x-2 shadow-lg transform hover:scale-105 transition-all">
+                  <i data-lucide="message-square" class="w-4 h-4"></i>
+                  <span>Enviar Lembrete</span>
+                </button>
+              </div>
+            </div>
+          `;
+          container.appendChild(div);
+        });
+      }
 
-        function jaPagou(jogadorId) {
-            const hoje = getHoje();
-            const mesAtual = hoje.getMonth();
-            const anoAtual = hoje.getFullYear();
-            return !!pagamentos[`${jogadorId}-${mesAtual}-${anoAtual}`];
+      // Modal / CRUD jogador
+      function showAddPlayerForm() {
+        editingPlayer = null;
+        document.getElementById('modal-title').textContent = 'Novo Jogador';
+        document.getElementById('jogador-nome').value = '';
+        document.getElementById('jogador-telefone').value = '';
+        document.getElementById('jogador-obs').value = '';
+        document.getElementById('modal-jogador').classList.remove('hidden');
+      }
+
+      async function editJogador(id) {
+        try {
+          const docRef = await colJogadores.doc(id).get();
+          if (!docRef.exists) return;
+          const data = docRef.data();
+          const jogador = { id: docRef.id, ...data };
+          editingPlayer = jogador;
+          document.getElementById('modal-title').textContent = 'Editar Jogador';
+          document.getElementById('jogador-nome').value = jogador.nome;
+          document.getElementById('jogador-telefone').value = jogador.telefone;
+          document.getElementById('jogador-obs').value = jogador.observacoes || '';
+          document.getElementById('modal-jogador').classList.remove('hidden');
+        } catch (err) {
+          console.error('Erro ao carregar jogador para edição:', err);
+          alert('Erro ao carregar jogador.');
         }
+      }
 
-        function getValorComMulta(jogadorId) {
-            return isAtrasado(jogadorId) ? VALOR_MENSALIDADE + MULTA_ATRASO : VALOR_MENSALIDADE;
+      function closeModal() {
+        document.getElementById('modal-jogador').classList.add('hidden');
+        editingPlayer = null;
+      }
+
+      async function saveJogador() {
+        const nome = document.getElementById('jogador-nome').value.trim();
+        const telefone = document.getElementById('jogador-telefone').value.trim();
+        const observacoes = document.getElementById('jogador-obs').value.trim();
+        if (!nome || !telefone) {
+          alert('Nome e telefone são obrigatórios!');
+          return;
         }
-
-        // Funções de navegação
-        function showTab(tabName) {
-            // Esconder todas as abas
-            document.querySelectorAll('.tab-content').forEach(tab => {
-                tab.classList.add('hidden');
+        try {
+          if (editingPlayer) {
+            // update doc
+            await colJogadores.doc(editingPlayer.id).set({
+              nome, telefone, observacoes, dataCadastro: editingPlayer.dataCadastro
+            }, { merge: true });
+          } else {
+            // new doc (usa ID automático) - salvamos string para exibição e timestamp para ordenação
+            const nowStr = new Date().toLocaleDateString('pt-BR');
+            await colJogadores.add({
+              nome,
+              telefone,
+              observacoes,
+              dataCadastro: nowStr,
+              dataCadastroTs: firebase.firestore.FieldValue.serverTimestamp()
             });
-
-            // Remover classe ativa de todos os botões
-            document.querySelectorAll('[id^="tab-"]').forEach(btn => {
-                btn.className = "px-6 py-3 rounded-lg flex items-center space-x-2 font-medium transition-all shadow-md bg-white text-gray-700 hover:bg-gradient-to-r hover:from-green-50 hover:to-emerald-50 hover:text-green-700 border border-gray-200";
-            });
-
-            // Mostrar aba selecionada
-            document.getElementById(`${tabName}-content`).classList.remove('hidden');
-            
-            // Ativar botão selecionado
-            document.getElementById(`tab-${tabName}`).className = "px-6 py-3 rounded-lg flex items-center space-x-2 font-medium transition-all shadow-md bg-gradient-to-r from-green-600 to-emerald-600 text-white transform scale-105";
-
-            // Atualizar conteúdo específico da aba
-            if (tabName === 'dashboard') {
-                updateDashboard();
-            } else if (tabName === 'jogadores') {
-                loadJogadores();
-            } else if (tabName === 'lembretes') {
-                loadLembretes();
-            }
+          }
+          closeModal();
+          alert('Jogador salvo com sucesso!');
+        } catch (err) {
+          console.error('Erro ao salvar jogador:', err);
+          alert('Erro ao salvar jogador: ' + err.message);
         }
+      }
 
-        // Funções do dashboard
-        function updateDashboard() {
-            const stats = {
-                total: jogadores.length,
-                pagaram: jogadores.filter(j => jaPagou(j.id)).length,
-                atrasados: jogadores.filter(j => isAtrasado(j.id)).length
-            };
-
-            const receita = Object.values(pagamentos)
-                .filter(p => p.confirmado)
-                .reduce((total, p) => total + p.valor, 0);
-
-            document.getElementById('total-jogadores').textContent = stats.total;
-            document.getElementById('total-pagaram').textContent = stats.pagaram;
-            document.getElementById('total-atrasados').textContent = stats.atrasados;
-            document.getElementById('total-receita').textContent = `R$ ${receita.toFixed(2)}`;
-
-            loadStatusJogadores();
+      async function removeJogador(id) {
+        if (!confirm('Tem certeza que deseja remover este jogador?')) return;
+        try {
+          await colJogadores.doc(id).delete();
+          alert('Jogador removido com sucesso!');
+        } catch (err) {
+          console.error('Erro ao remover jogador:', err);
+          alert('Erro ao remover jogador: ' + err.message);
         }
+      }
 
-        function loadStatusJogadores() {
-            const container = document.getElementById('status-jogadores');
-            container.innerHTML = '';
-
-            if (jogadores.length === 0) {
-                container.innerHTML = '<p class="text-gray-500 text-center py-8">Nenhum jogador cadastrado ainda.</p>';
-                return;
-            }
-
-            jogadores.forEach(jogador => {
-                const pagou = jaPagou(jogador.id);
-                const atrasado = isAtrasado(jogador.id);
-                const valor = getValorComMulta(jogador.id);
-
-                const statusClass = pagou ? 'bg-green-500' : atrasado ? 'bg-red-500' : 'bg-yellow-500';
-                const statusText = pagou ? 'PAGO' : atrasado ? 'ATRASADO' : 'PENDENTE';
-                const statusColor = pagou ? 'text-green-600' : atrasado ? 'text-red-600' : 'text-yellow-600';
-
-                const div = document.createElement('div');
-                div.className = 'flex items-center justify-between p-4 bg-gradient-to-r from-gray-50 to-gray-100 rounded-lg border border-gray-200 hover:shadow-md transition-shadow';
-                div.innerHTML = `
-                    <div class="flex items-center space-x-4">
-                        <div class="w-3 h-3 rounded-full ${statusClass}"></div>
-                        <div>
-                            <p class="font-medium text-gray-900">${jogador.nome}</p>
-                            <p class="text-sm text-gray-500">${jogador.telefone}</p>
-                        </div>
-                    </div>
-                    <div class="text-right">
-                        <p class="font-medium ${statusColor}">${statusText}</p>
-                        <p class="text-sm text-gray-500">R$ ${valor.toFixed(2)}</p>
-                        ${!pagou ? `<button onclick="confirmarPagamento(${jogador.id})" class="mt-2 px-3 py-1 bg-green-600 text-white text-xs rounded hover:bg-green-700">Confirmar Pagamento</button>` : ''}
-                    </div>
-                `;
-                container.appendChild(div);
-            });
+      // Pagamentos
+      async function confirmarPagamento(jogadorId) {
+        const hoje = getHoje();
+        const mesAtual = hoje.getMonth();
+        const anoAtual = hoje.getFullYear();
+        const valor = getValorComMulta(jogadorId);
+        const paymentId = `${jogadorId}-${mesAtual}-${anoAtual}`;
+        try {
+          await colPagamentos.doc(paymentId).set({
+            data: hoje.toLocaleDateString('pt-BR'),
+            valor: valor,
+            confirmado: true,
+            jogadorId: jogadorId,
+            mes: mesAtual,
+            ano: anoAtual
+          }, { merge: true });
+          alert('Pagamento confirmado com sucesso!');
+        } catch (err) {
+          console.error('Erro ao confirmar pagamento:', err);
+          alert('Erro ao confirmar pagamento: ' + err.message);
         }
+      }
 
-        // Funções dos jogadores
-        function loadJogadores() {
-            const container = document.getElementById('lista-jogadores');
-            container.innerHTML = '';
-
-            if (jogadores.length === 0) {
-                container.innerHTML = '<p class="text-gray-500 text-center py-8">Nenhum jogador cadastrado ainda.</p>';
-                return;
-            }
-
-            jogadores.forEach(jogador => {
-                const div = document.createElement('div');
-                div.className = 'border border-gray-200 rounded-lg p-4 bg-gradient-to-r from-white to-gray-50 hover:shadow-md transition-shadow';
-                div.innerHTML = `
-                    <div class="flex items-center justify-between">
-                        <div class="flex-1">
-                            <div class="flex items-center space-x-4">
-                                <span class="text-xl">⚽</span>
-                                <div>
-                                    <h4 class="font-medium text-gray-900">${jogador.nome}</h4>
-                                    <p class="text-sm text-gray-500">${jogador.telefone}</p>
-                                </div>
-                            </div>
-                            ${jogador.observacoes ? `<p class="text-sm text-gray-600 mt-2">${jogador.observacoes}</p>` : ''}
-                            <p class="text-xs text-gray-400 mt-1">Cadastrado em: ${jogador.dataCadastro}</p>
-                        </div>
-                        <div class="flex items-center space-x-2">
-                            <button onclick="editJogador(${jogador.id})" class="px-3 py-2 bg-blue-500 text-white text-sm rounded-lg hover:bg-blue-600 flex items-center space-x-1">
-                                <span>✏️</span>
-                                <span>Editar</span>
-                            </button>
-                            <button onclick="removeJogador(${jogador.id})" class="px-3 py-2 bg-red-500 text-white text-sm rounded-lg hover:bg-red-600 flex items-center space-x-1">
-                                <span>🗑️</span>
-                                <span>Excluir</span>
-                            </button>
-                        </div>
-                    </div>
-                `;
-                container.appendChild(div);
-            });
-        }
-
-        function filterJogadores() {
-            const search = document.getElementById('search-jogadores').value.toLowerCase();
-            const filteredJogadores = jogadores.filter(j => 
-                j.nome.toLowerCase().includes(search) || 
-                j.telefone.includes(search)
-            );
-
-            const container = document.getElementById('lista-jogadores');
-            container.innerHTML = '';
-
-            filteredJogadores.forEach(jogador => {
-                const div = document.createElement('div');
-                div.className = 'border border-gray-200 rounded-lg p-4 bg-gradient-to-r from-white to-gray-50 hover:shadow-md transition-shadow';
-                div.innerHTML = `
-                    <div class="flex items-center justify-between">
-                        <div class="flex-1">
-                            <div class="flex items-center space-x-4">
-                                <span class="text-xl">⚽</span>
-                                <div>
-                                    <h4 class="font-medium text-gray-900">${jogador.nome}</h4>
-                                    <p class="text-sm text-gray-500">${jogador.telefone}</p>
-                                </div>
-                            </div>
-                            ${jogador.observacoes ? `<p class="text-sm text-gray-600 mt-2">${jogador.observacoes}</p>` : ''}
-                            <p class="text-xs text-gray-400 mt-1">Cadastrado em: ${jogador.dataCadastro}</p>
-                        </div>
-                        <div class="flex items-center space-x-2">
-                            <button onclick="editJogador(${jogador.id})" class="px-3 py-2 bg-blue-500 text-white text-sm rounded-lg hover:bg-blue-600 flex items-center space-x-1">
-                                <span>✏️</span>
-                                <span>Editar</span>
-                            </button>
-                            <button onclick="removeJogador(${jogador.id})" class="px-3 py-2 bg-red-500 text-white text-sm rounded-lg hover:bg-red-600 flex items-center space-x-1">
-                                <span>🗑️</span>
-                                <span>Excluir</span>
-                            </button>
-                        </div>
-                    </div>
-                `;
-                container.appendChild(div);
-            });
-        }
-
-        // Funções dos lembretes
-        function loadLembretes() {
-            const container = document.getElementById('lista-lembretes');
-            container.innerHTML = '';
-
-            const jogadoresPendentes = jogadores.filter(j => !jaPagou(j.id));
-
-            if (jogadoresPendentes.length === 0) {
-                container.innerHTML = '<p class="text-green-600 text-center py-8 font-medium">🎉 Todos os jogadores estão em dia!</p>';
-                return;
-            }
-
-            jogadoresPendentes.forEach(jogador => {
-                const atrasado = isAtrasado(jogador.id);
-                const valor = getValorComMulta(jogador.id);
-
-                const div = document.createElement('div');
-                div.className = 'border border-gray-200 rounded-lg p-4';
-                div.innerHTML = `
-                    <div class="flex items-center justify-between">
-                        <div class="flex-1">
-                            <div class="flex items-center space-x-3">
-                                <div class="w-3 h-3 rounded-full ${atrasado ? 'bg-red-500' : 'bg-yellow-500'}"></div>
-                                <span class="text-xl">⚽</span>
-                                <div>
-                                    <h4 class="font-medium text-gray-900">${jogador.nome}</h4>
-                                    <p class="text-sm text-gray-500">${jogador.telefone}</p>
-                                    <p class="text-sm font-medium ${atrasado ? 'text-red-600' : 'text-yellow-600'}">
-                                        ${atrasado ? 'ATRASADO' : 'PENDENTE'} - R$ ${valor.toFixed(2)}
-                                        ${atrasado ? `<span class="text-red-500"> (+ multa R$ ${MULTA_ATRASO})</span>` : ''}
-                                    </p>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="flex items-center space-x-2">
-                            <button onclick="enviarLembrete(${jogador.id})" class="px-4 py-2 bg-gradient-to-r from-green-600 to-emerald-600 text-white rounded-lg hover:from-green-700 hover:to-emerald-700 flex items-center space-x-2 shadow-lg transform hover:scale-105 transition-all">
-                                <i data-lucide="message-square" class="w-4 h-4"></i>
-                                <span>Enviar Lembrete</span>
-                            </button>
-                        </div>
-                    </div>
-                `;
-                container.appendChild(div);
-            });
-        }
-
-        // Funções do modal
-        function showAddPlayerForm() {
-            editingPlayer = null;
-            document.getElementById('modal-title').textContent = 'Novo Jogador';
-            document.getElementById('jogador-nome').value = '';
-            document.getElementById('jogador-telefone').value = '';
-            document.getElementById('jogador-obs').value = '';
-            document.getElementById('modal-jogador').classList.remove('hidden');
-        }
-
-        function editJogador(id) {
-            const jogador = jogadores.find(j => j.id === id);
-            if (!jogador) return;
-
-            editingPlayer = jogador;
-            document.getElementById('modal-title').textContent = 'Editar Jogador';
-            document.getElementById('jogador-nome').value = jogador.nome;
-            document.getElementById('jogador-telefone').value = jogador.telefone;
-            document.getElementById('jogador-obs').value = jogador.observacoes || '';
-            document.getElementById('modal-jogador').classList.remove('hidden');
-        }
-
-        function closeModal() {
-            document.getElementById('modal-jogador').classList.add('hidden');
-            editingPlayer = null;
-        }
-
-        function saveJogador() {
-            const nome = document.getElementById('jogador-nome').value.trim();
-            const telefone = document.getElementById('jogador-telefone').value.trim();
-            const observacoes = document.getElementById('jogador-obs').value.trim();
-
-            if (!nome || !telefone) {
-                alert('Nome e telefone são obrigatórios!');
-                return;
-            }
-
-            if (editingPlayer) {
-                // Editar jogador existente
-                const index = jogadores.findIndex(j => j.id === editingPlayer.id);
-                jogadores[index] = {
-                    ...jogadores[index],
-                    nome,
-                    telefone,
-                    observacoes
-                };
-            } else {
-                // Adicionar novo jogador
-                const novoJogador = {
-                    id: Date.now(),
-                    nome,
-                    telefone,
-                    observacoes,
-                    dataCadastro: new Date().toLocaleDateString('pt-BR')
-                };
-                jogadores.push(novoJogador);
-            }
-
-            localStorage.setItem('jogadores', JSON.stringify(jogadores));
-            closeModal();
-            loadJogadores();
-            updateDashboard();
-            alert('Jogador salvo com sucesso!');
-        }
-
-        function removeJogador(id) {
-            if (confirm('Tem certeza que deseja remover este jogador?')) {
-                jogadores = jogadores.filter(j => j.id !== id);
-                localStorage.setItem('jogadores', JSON.stringify(jogadores));
-                loadJogadores();
-                updateDashboard();
-                alert('Jogador removido com sucesso!');
-            }
-        }
-
-        // Funções de pagamento
-        function confirmarPagamento(jogadorId) {
-            const hoje = getHoje();
-            const mesAtual = hoje.getMonth();
-            const anoAtual = hoje.getFullYear();
-            const valor = getValorComMulta(jogadorId);
-
-            pagamentos[`${jogadorId}-${mesAtual}-${anoAtual}`] = {
-                data: hoje.toLocaleDateString('pt-BR'),
-                valor: valor,
-                confirmado: true
-            };
-
-            localStorage.setItem('pagamentos', JSON.stringify(pagamentos));
-            updateDashboard();
-            alert('Pagamento confirmado com sucesso!');
-        }
-
-        function enviarLembrete(jogadorId) {
-            const jogador = jogadores.find(j => j.id === jogadorId);
-            if (!jogador) return;
-
-            const valor = getValorComMulta(jogadorId);
-            const vencimento = getProximoVencimento().toLocaleDateString('pt-BR');
-            
-            const mensagem = `⚽ *MONJOLINHO FUTEBOL CLUBE* ⚽
+      function enviarLembrete(jogadorId) {
+        const jogador = jogadores.find(j => j.id === jogadorId);
+        if (!jogador) return;
+        const valor = getValorComMulta(jogadorId);
+        const vencimento = getProximoVencimento().toLocaleDateString('pt-BR');
+        const mensagem = `⚽ *MONJOLINHO FUTEBOL CLUBE* ⚽
 
 E aí, ${jogador.nome}!
 
@@ -604,23 +622,17 @@ E aí, ${jogador.nome}!
 💳 *PIX:* ${CHAVE_PIX}
 
 Vamos manter o clube em campo! 🏃‍♂️⚽`;
-            
-            alert(`Mensagem enviada para ${jogador.nome} (${jogador.telefone}):
+        alert(`Mensagem (simulada) para ${jogador.nome} (${jogador.telefone}):
 
 ${mensagem}`);
-        }
+      }
 
-        // Inicialização
-        document.addEventListener('DOMContentLoaded', function() {
-            lucide.createIcons();
-            showTab('dashboard');
-        });
+      // Inicialização UI
+      document.addEventListener('DOMContentLoaded', function() {
+        lucide.createIcons();
+        showTab('dashboard');
+      });
 
-        // Salvar dados automaticamente
-        window.addEventListener('beforeunload', function() {
-            localStorage.setItem('jogadores', JSON.stringify(jogadores));
-            localStorage.setItem('pagamentos', JSON.stringify(pagamentos));
-        });
     </script>
 </body>
 </html>
